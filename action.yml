@@ -1,0 +1,20 @@
+name: "secscan security pre-flight"
+description: "Fast, zero-dependency security scan for AI-generated code: secrets, eval/exec, shell=True, SQL injection, weak crypto."
+author: "VictorLin"
+branding:
+  icon: "shield"
+  color: "red"
+inputs:
+  path:
+    description: "File or directory to scan"
+    required: false
+    default: "."
+  min-severity:
+    description: "Only fail on findings at/above this severity (low|medium|high)"
+    required: false
+    default: "high"
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      run: python "${{ github.action_path }}/secscan.py" "${{ inputs.path }}" --min-severity "${{ inputs.min-severity }}"

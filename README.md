@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Hayatelin/secscan-skill/actions/workflows/ci.yml"><img src="https://github.com/Hayatelin/secscan-skill/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/deps-zero-brightgreen" alt="zero deps">
   <img src="https://img.shields.io/badge/python-3.8%2B-blue" alt="python">
   <img src="https://img.shields.io/badge/license-MIT-yellow" alt="license">
@@ -48,10 +49,10 @@ drops straight into CI or a pre-commit hook.
 
 ```
 $ python secscan.py examples/vulnerable.py
-🔴 HIGH   examples/vulnerable.py:8  [os-system] os.system() — shell command execution
-🔴 HIGH   examples/vulnerable.py:12 [sql-fstring] SQL built with an f-string — likely SQL injection
-🟠 MEDIUM examples/vulnerable.py:5  [generic-secret] Hardcoded credential assigned to a literal string
-secscan: 9 issue(s) — 5 high, 2 medium, 2 low
+[HIGH] examples/vulnerable.py:8   [os-system] os.system call - shell command execution
+[HIGH] examples/vulnerable.py:12  [sql-fstring] SQL built with an f-string - likely SQL injection
+[MED ] examples/vulnerable.py:5   [generic-secret] Hardcoded credential assigned to a literal string
+secscan: 9 issue(s) - 5 high, 2 medium, 2 low
 ```
 
 ## Use it as an agent skill
@@ -64,11 +65,39 @@ will run secscan automatically before committing or opening a PR.
 
 Add `# secscan:ignore` to a line you've reviewed and want to allow.
 
-## CI example (GitHub Actions)
+## Install via pip
+
+```bash
+pip install secscan-skill           # provides the `secscan` command
+secscan . --min-severity high
+```
+
+## Use as a GitHub Action
 
 ```yaml
-- name: Security pre-flight
-  run: python secscan.py . --min-severity high
+- uses: Hayatelin/secscan-skill@v1
+  with:
+    path: .
+    min-severity: high
+```
+
+No-install alternative (just curl the script):
+
+```yaml
+- run: |
+    curl -sSfL https://raw.githubusercontent.com/Hayatelin/secscan-skill/main/secscan.py -o secscan.py
+    python secscan.py . --min-severity high
+```
+
+## Use as a pre-commit hook
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/Hayatelin/secscan-skill
+    rev: v1.0.0
+    hooks:
+      - id: secscan
 ```
 
 ## How it works (and its limits)

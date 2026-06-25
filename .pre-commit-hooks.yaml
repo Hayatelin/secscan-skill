@@ -1,0 +1,7 @@
+- id: secscan
+  name: secscan security pre-flight
+  description: Block secrets, eval/exec, shell=True and SQL injection before commit
+  entry: secscan
+  language: python
+  pass_filenames: false
+  args: ["--min-severity", "high", "."]

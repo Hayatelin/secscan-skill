@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secscan-skill"
+version = "1.0.0"
+description = "Stop your AI coding agent from shipping secrets and eval(). A zero-dependency security pre-flight for Claude Code, Cursor, Codex and Gemini CLI."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "VictorLin", email = "a5552221279@gmail.com" }]
+keywords = ["security", "sast", "secrets", "ai-agents", "claude-code", "devsecops", "pre-commit"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/Hayatelin/secscan-skill"
+Issues = "https://github.com/Hayatelin/secscan-skill/issues"
+
+[project.scripts]
+secscan = "secscan:main"
+
+[tool.setuptools]
+py-modules = ["secscan"]

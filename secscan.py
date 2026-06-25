@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""secscan — a fast, dependency-free security pre-flight for AI coding agents.
+"""secscan - a fast, dependency-free security pre-flight for AI coding agents.
 
 Scans a file or directory for the mistakes AI agents (and humans) ship most:
 hardcoded secrets, dangerous calls (eval/exec/shell), SQL injection patterns,
-unsafe deserialization, and weak crypto. Standard library only — no install.
+unsafe deserialization, and weak crypto. Standard library only - no install.
 
 Usage:
     python secscan.py [PATH] [--json] [--min-severity low|medium|high] [--quiet]
@@ -17,49 +17,51 @@ import argparse
 import json
 import os
 import re
-import sys
 
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2}
 
-# (id, severity, compiled regex, human message)
+# (id, severity, regex, message, scope)
+#   scope "raw"  -> match against the line as written (secrets live in strings)
+#   scope "code" -> match against a view with string/comment contents blanked,
+#                   so prose like "uses eval()" or a regex literal is NOT flagged.
 RULES = [
     ("aws-access-key", "high", re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-     "Hardcoded AWS access key id"),
+     "Hardcoded AWS access key id", "raw"),
     ("private-key", "high", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
-     "Private key committed in source"),
+     "Private key committed in source", "raw"),
     ("github-token", "high", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b"),
-     "GitHub token"),
+     "GitHub token", "raw"),
     ("slack-token", "high", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
-     "Slack token"),
+     "Slack token", "raw"),
     ("google-api-key", "high", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),
-     "Google API key"),
+     "Google API key", "raw"),
     ("openai-key", "high", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"),
-     "OpenAI-style secret key"),
+     "OpenAI-style secret key", "raw"),
     ("generic-secret", "medium",
      re.compile(r"(?i)(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*['\"][^'\"]{6,}['\"]"),
-     "Hardcoded credential assigned to a literal string"),
+     "Hardcoded credential assigned to a literal string", "raw"),
     ("eval-exec", "high", re.compile(r"(?<![\w.])(?:eval|exec)\s*\("),
-     "Use of eval()/exec() — arbitrary code execution risk"),
+     "Use of eval / exec - arbitrary code execution risk", "code"),
     ("os-system", "high", re.compile(r"\bos\.system\s*\("),
-     "os.system() — shell command execution"),
+     "os.system call - shell command execution", "code"),
     ("shell-true", "high", re.compile(r"shell\s*=\s*True"),
-     "subprocess with shell=True — command injection risk"),
+     "subprocess with shell=True - command injection risk", "code"),
     ("pickle-loads", "medium", re.compile(r"\bpickle\.loads?\s*\("),
-     "Unsafe deserialization with pickle"),
+     "Unsafe deserialization with pickle", "code"),
     ("yaml-load", "medium", re.compile(r"\byaml\.load\s*\((?!.*Loader\s*=\s*yaml\.SafeLoader)"),
-     "yaml.load() without SafeLoader"),
+     "yaml.load without SafeLoader", "code"),
     ("sql-fstring", "high",
      re.compile(r"(?i)(?:execute|executemany|cursor\.execute)\s*\(\s*f['\"]"),
-     "SQL built with an f-string — likely SQL injection"),
+     "SQL built with an f-string - likely SQL injection", "code"),
     ("sql-concat", "medium",
      re.compile(r"(?i)(?:select|insert|update|delete)\b.*['\"]\s*\+\s*\w"),
-     "SQL string concatenated with a variable — possible injection"),
+     "SQL string concatenated with a variable - possible injection", "raw"),
     ("weak-hash", "low", re.compile(r"\bhashlib\.(?:md5|sha1)\s*\("),
-     "Weak hash (md5/sha1) — avoid for passwords/signatures"),
+     "Weak hash (md5/sha1) - avoid for passwords/signatures", "code"),
     ("insecure-random", "low", re.compile(r"\brandom\.(?:random|randint|choice)\s*\("),
-     "Using `random` for security values — use `secrets` instead"),
+     "Using random for security values - use secrets instead", "code"),
     ("http-url", "low", re.compile(r"http://(?!localhost|127\.0\.0\.1)[A-Za-z0-9.-]+"),
-     "Plain-text http:// URL — prefer https://"),
+     "Plain-text http:// URL - prefer https://", "raw"),
 ]
 
 TEXT_EXT = {".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rb", ".php", ".java",
@@ -67,6 +69,37 @@ TEXT_EXT = {".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rb", ".php", ".java",
             ".json", ".txt", ".md", ".tf", ".sql", ".c", ".cpp", ".cs", ".rs"}
 SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__", "dist",
              "build", ".mypy_cache", ".pytest_cache", "vendor", ".idea"}
+
+
+def _blank_text(text):
+    """Return text with the interior of every string literal (single, double
+    and triple-quoted, across lines) and every #-comment replaced by spaces,
+    preserving newlines and the quote delimiters. Used for code-scope rules."""
+    triple_quotes = ('"' * 3, "'" * 3)
+    out = []
+    i, n = 0, len(text)
+    quote = None
+    triple = False
+    while i < n:
+        ch = text[i]
+        if quote:
+            if triple and text[i:i + 3] == quote:
+                out.append(quote); i += 3; quote = None; triple = False; continue
+            if not triple and ch == quote:
+                out.append(ch); i += 1; quote = None; continue
+            if ch == "\\" and not triple and i + 1 < n:
+                out.append("  "); i += 2; continue
+            out.append("\n" if ch == "\n" else " "); i += 1; continue
+        if text[i:i + 3] in triple_quotes:
+            quote = text[i:i + 3]; triple = True; out.append(quote); i += 3; continue
+        if ch in ("'", '"'):
+            quote = ch; triple = False; out.append(ch); i += 1; continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                out.append(" "); i += 1
+            continue
+        out.append(ch); i += 1
+    return "".join(out)
 
 
 def iter_files(path):
@@ -83,16 +116,19 @@ def iter_files(path):
 
 def scan_text(path, text):
     out = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    code_lines = _blank_text(text).splitlines()
+    for idx, line in enumerate(text.splitlines()):
         if len(line) > 4000:
-            continue  # skip minified blobs
+            continue
         low = line.lower()
         if "secscan:ignore" in low or "nosec" in low:
             continue
-        for rid, sev, rx, msg in RULES:
-            if rx.search(line):
+        code = code_lines[idx] if idx < len(code_lines) else ""
+        for rid, sev, rx, msg, scope in RULES:
+            target = line if scope == "raw" else code
+            if rx.search(target):
                 out.append({
-                    "file": path, "line": lineno, "rule": rid,
+                    "file": path, "line": idx + 1, "rule": rid,
                     "severity": sev, "message": msg,
                     "snippet": line.strip()[:160],
                 })
@@ -128,16 +164,15 @@ def main(argv=None):
             print(json.dumps({"findings": findings, "count": len(findings)}, indent=2))
     elif not args.quiet:
         if not findings:
-            print("secscan: ✓ no issues found")
+            print("secscan: OK - no issues found")
         else:
-            icon = {"high": "🔴", "medium": "🟠", "low": "🟡"}
+            icon = {"high": "[HIGH]", "medium": "[MED ]", "low": "[LOW ]"}
             by_sev = {"high": 0, "medium": 0, "low": 0}
             for f in findings:
                 by_sev[f["severity"]] += 1
-                print(f"{icon[f['severity']]} {f['severity'].upper():6} {f['file']}:{f['line']}  "
-                      f"[{f['rule']}] {f['message']}")
+                print(f"{icon[f['severity']]} {f['file']}:{f['line']}  [{f['rule']}] {f['message']}")
                 print(f"        {f['snippet']}")
-            print(f"\nsecscan: {len(findings)} issue(s) — "
+            print(f"\nsecscan: {len(findings)} issue(s) - "
                   f"{by_sev['high']} high, {by_sev['medium']} medium, {by_sev['low']} low")
     return 1 if findings else 0
 
